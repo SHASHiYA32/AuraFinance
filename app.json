@@ -1,0 +1,72 @@
+{
+  "expo": {
+    "name": "AuraFinance",
+    "slug": "aurafinance",
+    "scheme": "aurafinance",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#0A0A15",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.devdynamo.aurafinance",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "AuraFinance uses Face ID to unlock your private finance data."
+      }
+    },
+    "android": {
+      "package": "com.devdynamo.aurafinance",
+      "adaptiveIcon": {
+        "backgroundColor": "#0A0A15",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "color": "#5B72F5"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0A0A15",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160
+        }
+      ]
+    ],
+    "extra": {
+      "router": {}
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./public/favicon.png",
+      "name": "AuraFinance",
+      "shortName": "AuraFinance",
+      "backgroundColor": "#0A0A15",
+      "themeColor": "#0A0A15"
+    }
+  }
+}
