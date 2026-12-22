@@ -14,7 +14,10 @@ import { Reveal } from '../../ui/motion';
 import { Pill } from '../../ui/bits';
 import { confirm, notify } from '../../ui/Dialog';
 import { ScreenHeader } from '../../components/common';
-import { useCloud } from '../../store/cloud';
+import { useCloud, type CheckoutSession } from '../../store/cloud';
+import { CheckoutSheet } from '../../components/CheckoutSheet';
+import { PlanCard } from '../../components/PlanCard';
+import { BackupStatusCard } from '../../components/BackupStatusCard';
 import { FREE_FEATURES, PRICES, PRO_FEATURES, RETENTION_MONTHS, yearlySavingPct, type Billing } from '../../lib/plans';
 
 function Feature({ text, color, dim }: { text: string; color: string; dim?: boolean }) {
@@ -32,8 +35,9 @@ function Feature({ text, color, dim }: { text: string; color: string; dim?: bool
 
 export default function Pricing() {
   const { c } = useTheme();
-  const { configured, user, isPro, proUntil, busy, startCheckout, refresh } = useCloud();
+  const { configured, user, isPro, proUntil, busy, createCheckout, confirmCheckout, restorePurchase, dbError } = useCloud();
   const [billing, setBilling] = useState<Billing>('yearly');
+  const [session, setSession] = useState<CheckoutSession | null>(null);
 
   const price = PRICES[billing];
   const perMonth = billing === 'yearly' ? PRICES.yearly / 12 : PRICES.monthly;
@@ -46,8 +50,15 @@ export default function Pricing() {
       if (go) router.navigate('/account' as never);
       return;
     }
-    const err = await startCheckout(billing);
-    if (err) void notify({ tone: 'danger', title: 'Could not start checkout', message: err });
+    const r = await createCheckout(billing);
+    if ('error' in r) return void notify({ tone: 'danger', title: 'Could not start checkout', message: r.error });
+    setSession(r);
+  };
+
+  const paid = async (s: CheckoutSession) => {
+    setSession(null);
+    const err = await confirmCheckout(s.sessionId);
+    void notify(err ? { tone: 'warning', icon: 'alert-circle', title: 'Payment received', message: err } : { tone: 'success', icon: 'check-circle', title: 'Welcome to Pro', message: 'Your plan is active. Set up cloud backup below to protect your data.' });
   };
 
   return (
@@ -98,11 +109,34 @@ export default function Pricing() {
           ) : (
             <Press onPress={() => void upgrade()} disabled={busy === 'checkout'} style={{ height: 56, borderRadius: 28, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', opacity: busy === 'checkout' ? 0.6 : 1 }}>
               <T v="bodyMed" color="#3F4BD0" style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16 }}>
-                {busy === 'checkout' ? 'Opening checkout…' : 'Upgrade to Pro'}
+                {busy === 'checkout' ? 'Preparing checkout…' : 'Upgrade to Pro'}
               </T>
             </Press>
           )}
         </View>
+      </Reveal>
+
+      {dbError ? (
+        <Reveal i={3}>
+          <Card style={{ gap: 6 }}>
+            <T v="bodyMed" color={c.expense}>
+              Database problem
+            </T>
+            <T v="body" tone="soft">
+              {dbError}
+            </T>
+          </Card>
+        </Reveal>
+      ) : null}
+
+      {isPro ? (
+        <Reveal i={3}>
+          <PlanCard />
+        </Reveal>
+      ) : null}
+
+      <Reveal i={3}>
+        <BackupStatusCard />
       </Reveal>
 
       <Reveal i={3}>
@@ -141,12 +175,24 @@ export default function Pricing() {
 
       <Reveal i={5}>
         <View style={{ gap: 10, alignItems: 'center' }}>
-          <Button label="I have already paid, refresh" variant="ghost" small loading={busy === 'refresh'} onPress={() => void refresh()} />
+          {user ? (
+            <Button
+              label="I already paid, restore my purchase"
+              variant="ghost"
+              small
+              loading={busy === 'refresh'}
+              onPress={async () => {
+                const err = await restorePurchase();
+                void notify(err ? { tone: 'danger', title: 'Could not restore', message: err } : { tone: 'success', icon: 'check-circle', title: 'Pro restored', message: 'Your plan is active.' });
+              }}
+            />
+          ) : null}
           <T v="caption" tone="mute" align="center">
-            Payments are handled by a secure checkout page. AuraFinance never sees or stores your card details.
+            Payments are processed by Stripe inside this screen. AuraFinance never sees or stores your card details.
           </T>
         </View>
       </Reveal>
+      <CheckoutSheet session={session} onClose={() => setSession(null)} onComplete={(x) => void paid(x)} onError={(m) => { setSession(null); void notify({ tone: 'danger', title: 'Payment form problem', message: m }); }} />
     </Screen>
   );
 }

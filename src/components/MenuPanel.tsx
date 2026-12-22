@@ -19,11 +19,12 @@ import type { IconName } from '../store/types';
 /** Share of the screen width taken by the menu. The app screen is pushed back by the rest. */
 export const MENU_SHARE = 0.66;
 
-const ITEMS: { icon: IconName; label: string; path: string; soon?: boolean; pro?: boolean }[] = [
+const ITEMS: { icon: IconName; label: string; path: string; soon?: boolean; beta?: boolean; pro?: boolean }[] = [
   { icon: 'settings', label: 'Settings', path: '/settings' },
   { icon: 'grid', label: 'Categories', path: '/categories' },
   { icon: 'credit-card', label: 'Payment methods', path: '/methods' },
   { icon: 'repeat', label: 'Recurring', path: '/recurring' },
+  { icon: 'percent', label: 'Split bill', path: '/split', beta: true },
   { icon: 'download', label: 'Import & export', path: '/data' },
   { icon: 'cloud', label: 'Cloud backup', path: '/account', pro: true },
   { icon: 'award', label: 'Pricing', path: '/pricing' },
@@ -40,11 +41,11 @@ function Item({ p, i, item, onPress }: { p: SharedValue<number>; i: number; item
   return (
     <Animated.View style={a}>
       <Press onPress={onPress} scaleTo={0.97} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12, paddingVertical: 11 }}>
-        {item.soon ? (
+        {item.soon || item.beta ? (
           <View style={{ paddingHorizontal: 9, height: 22, borderRadius: 11, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
             <LinearGradient colors={c.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
             <T v="caption" color="#fff" style={{ fontSize: 10.5, fontFamily: 'Inter_600SemiBold' }}>
-              Soon
+              {item.beta ? 'Beta' : 'Soon'}
             </T>
           </View>
         ) : null}

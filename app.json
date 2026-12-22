@@ -14,7 +14,8 @@
     "updates": {
       "enabled": true,
       "checkAutomatically": "ON_LOAD",
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/6ea469da-add2-47f3-91c0-e1c592c463c1"
     },
     "ios": {
       "supportsTablet": false,
@@ -33,6 +34,8 @@
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
         "USE_BIOMETRIC",
         "USE_FINGERPRINT"
       ]
@@ -57,7 +60,14 @@
       ]
     ],
     "extra": {
-      "router": {}
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "6ea469da-add2-47f3-91c0-e1c592c463c1"
+      }
     },
     "web": {
       "bundler": "metro",

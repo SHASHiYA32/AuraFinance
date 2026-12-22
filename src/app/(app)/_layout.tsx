@@ -64,6 +64,8 @@ function Frame() {
           <Tabs.Screen name="pricing" options={{ href: null }} />
           <Tabs.Screen name="account" options={{ href: null }} />
           <Tabs.Screen name="family" options={{ href: null }} />
+          <Tabs.Screen name="split" options={{ href: null }} />
+          <Tabs.Screen name="split-room" options={{ href: null }} />
         </Tabs>
         <TopBar />
         <UpdateBanner />

@@ -1,4 +1,4 @@
-import { AppState, Linking } from 'react-native';
+import { AppState } from 'react-native';
 import { secretDelete, secretGet, secretSet } from '../lib/secret';
 import { create } from 'zustand';
 import { cloudConfigured, supabase } from '../lib/supabase';
@@ -18,6 +18,24 @@ interface Cached {
   salt: string | null;
 }
 
+export interface SubInfo {
+  status: string;
+  cancelAtPeriodEnd: boolean;
+  currentPeriodEnd: string | null;
+  interval: 'month' | 'year' | null;
+  amount: number | null;
+  currency: string;
+  card: { brand: string; last4: string } | null;
+}
+export interface InvoiceInfo {
+  id: string;
+  date: string;
+  amount: number;
+  currency: string;
+  status: string | null;
+}
+export type CheckoutSession = { clientSecret: string; publishableKey: string; sessionId: string };
+
 export interface CloudUser {
   id: string;
   email: string;
@@ -34,7 +52,11 @@ interface CloudState {
   remoteUpdatedAt: string | null; // null = no backup in the cloud
   lastBackupAt: number | null;
   autoBackup: boolean;
-  busy: null | 'auth' | 'refresh' | 'backup' | 'restore' | 'checkout';
+  busy: null | 'auth' | 'refresh' | 'backup' | 'restore' | 'checkout' | 'sub';
+  sub: SubInfo | null;
+  invoices: InvoiceInfo[];
+  subLoaded: boolean;
+  dbError: string | null;
 
   init: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -48,7 +70,11 @@ interface CloudState {
   deleteAccount: () => Promise<string | null>;
   setAutoBackup: (v: boolean) => void;
   queueBackup: () => void;
-  startCheckout: (plan: Billing) => Promise<string | null>;
+  createCheckout: (plan: Billing) => Promise<{ error: string } | CheckoutSession>;
+  confirmCheckout: (sessionId: string) => Promise<string | null>;
+  loadSub: () => Promise<void>;
+  restorePurchase: () => Promise<string | null>;
+  subAction: (action: 'cancel' | 'resume' | 'change', plan?: Billing) => Promise<string | null>;
   resetLocal: () => Promise<void>;
 }
 
@@ -65,6 +91,33 @@ const friendly = (e: unknown, fallback = 'Something went wrong. Please try again
   if (/row-level security|violates/i.test(m)) return 'Cloud backup needs an active Pro plan.';
   return m && m.length < 140 ? m : fallback;
 };
+
+/** Calls an edge function and returns the server's real error message (supabase-js hides it behind a generic one). */
+export async function callFn<T>(name: string, body: Record<string, unknown>): Promise<{ data: T | null; error: string | null }> {
+  if (!supabase) return { data: null, error: 'Cloud is not set up.' };
+  try {
+    const { data, error } = await supabase.functions.invoke(name, { body });
+    if (error) {
+      let detail = '';
+      const res = (error as { context?: Response }).context;
+      if (res && typeof res.status === 'number') {
+        if (res.status === 404) detail = `Billing is not deployed yet (${name} function not found).`;
+        else {
+          try {
+            detail = String(((await res.json()) as { error?: string }).error ?? '');
+          } catch {
+            detail = '';
+          }
+        }
+      }
+      return { data: null, error: detail || friendly(error, 'Billing is not available right now.') };
+    }
+    if (data && typeof data === 'object' && 'error' in data && (data as { error?: string }).error) return { data: null, error: String((data as { error: string }).error) };
+    return { data: data as T, error: null };
+  } catch (e) {
+    return { data: null, error: friendly(e) };
+  }
+}
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let lastRefresh = 0;
@@ -100,6 +153,10 @@ export const useCloud = create<CloudState>((set, get) => {
     lastBackupAt: null,
     autoBackup: true,
     busy: null,
+    sub: null,
+    invoices: [],
+    subLoaded: false,
+    dbError: null,
 
     init: async () => {
       if (get().ready) return;
@@ -142,6 +199,13 @@ export const useCloud = create<CloudState>((set, get) => {
           supabase.from('entitlements').select('plan, pro_until').maybeSingle(),
           supabase.from('vaults').select('updated_at, salt').maybeSingle(),
         ]);
+        const dbProblem = (e: { code?: string; message?: string } | null) =>
+          e && (e.code === '42P01' || e.code === 'PGRST205' || /does not exist|schema cache/i.test(e.message ?? ''))
+            ? 'The cloud database is not set up yet. Run supabase/schema.sql in the Supabase SQL Editor.'
+            : e
+              ? `Cloud database error: ${e.message ?? 'unknown'}`
+              : null;
+        set({ dbError: dbProblem(ent.error) ?? dbProblem(vault.error) });
         if (!ent.error) {
           const until = ent.data?.plan === 'pro' ? (ent.data.pro_until as string | null) : null;
           set({ proUntil: until, isPro: proActive(until) });
@@ -198,7 +262,7 @@ export const useCloud = create<CloudState>((set, get) => {
         // ignore
       }
       await secretDelete(KEY_NAME).catch(() => undefined);
-      set({ user: null, isPro: false, proUntil: null, hasKey: false, remoteUpdatedAt: null, salt: null, lastBackupAt: null });
+      set({ user: null, isPro: false, proUntil: null, hasKey: false, remoteUpdatedAt: null, salt: null, lastBackupAt: null, sub: null, invoices: [], subLoaded: false, dbError: null });
       persist();
     },
 
@@ -292,18 +356,73 @@ export const useCloud = create<CloudState>((set, get) => {
       }, 8000);
     },
 
-    startCheckout: async (plan) => {
-      if (!supabase || !get().user) return 'Sign in to upgrade.';
+    createCheckout: async (plan) => {
+      if (!supabase || !get().user) return { error: 'Sign in to upgrade.' };
       set({ busy: 'checkout' });
       try {
-        const { data, error } = await supabase.functions.invoke('create-checkout', { body: { plan } });
-        if (error || !data?.url) return friendly(error ?? data?.error, 'Checkout is not available right now.');
+        const { data, error } = await callFn<CheckoutSession>('create-checkout', { plan });
+        if (error || !data?.clientSecret) return { error: error ?? 'Checkout is not available right now.' };
+        return data;
+      } finally {
+        set({ busy: null });
+      }
+    },
+
+    // Called when the in-app payment form reports success. Confirms with the server so Pro unlocks right away.
+    confirmCheckout: async (sessionId) => {
+      set({ busy: 'refresh' });
+      try {
+        let last: string | null = 'Payment received, but your plan could not be confirmed yet.';
+        for (let i = 0; i < 3; i++) {
+          const { error } = await callFn('manage-subscription', { action: 'sync', sessionId });
+          if (!error) {
+            last = null;
+            break;
+          }
+          last = error;
+          if (/not set up|schema/i.test(error)) break; // retrying will not help
+          await new Promise((r) => setTimeout(r, 1500));
+        }
         lastRefresh = 0;
-        useAuth.getState().suppressLock(10 * 60_000);
-        await Linking.openURL(data.url as string);
+        await get().refresh();
+        if (last == null && !get().isPro) last = 'Payment received, but Pro did not unlock. Tap "Restore my purchase" on the Pricing screen.';
+        await get().loadSub();
+        return last;
+      } finally {
+        set({ busy: null });
+      }
+    },
+
+    loadSub: async () => {
+      if (!supabase || !get().user) return set({ sub: null, invoices: [], subLoaded: true });
+      const { data } = await callFn<{ subscription: SubInfo | null; invoices: InvoiceInfo[] }>('manage-subscription', { action: 'status' });
+      if (data) set({ sub: data.subscription, invoices: data.invoices ?? [], subLoaded: true });
+      else set({ subLoaded: true });
+    },
+
+    restorePurchase: async () => {
+      set({ busy: 'refresh' });
+      try {
+        const { error } = await callFn('manage-subscription', { action: 'restore' });
+        if (error) return error;
+        lastRefresh = 0;
+        await get().refresh();
+        await get().loadSub();
+        return get().isPro ? null : 'Found your payment but Pro did not unlock. Check the database setup.';
+      } finally {
+        set({ busy: null });
+      }
+    },
+
+    subAction: async (action, plan) => {
+      set({ busy: 'sub' });
+      try {
+        const { error } = await callFn('manage-subscription', { action, plan });
+        if (error) return error;
+        lastRefresh = 0;
+        await get().refresh();
+        await get().loadSub();
         return null;
-      } catch (e) {
-        return friendly(e);
       } finally {
         set({ busy: null });
       }
